@@ -1,0 +1,69 @@
+namespace Sqlite is
+    use Ghul.Result
+
+    // The handle of an open database, which its connection and statements
+    // share.
+    class _DATABASE(handle: word) is
+        is_closed: bool => handle == 0w
+
+        close() is
+            if !is_closed then
+                _SQLITE.close(handle)
+                handle = 0w
+            fi
+        si
+
+        message(code: int) -> string => _SQLITE.error_message(handle) ?? "unknown error {code}"
+
+        // What a result code from SQLite says happened.
+        outcome(code: int) -> Result[unit, Error] =>
+            if code == _CODE.OK \/ code == _CODE.ROW \/ code == _CODE.DONE then
+                Result.OK(unit())
+            else
+                Result.ERROR(_error(code, message(code)))
+            fi
+    si
+
+    // The handle of a compiled statement, which the statement and its rows
+    // share, and how far through the rows it is.
+    class _CURSOR(database: _DATABASE, handle: word) is
+        // Changes whenever the statement moves to another row or stops being
+        // on one, so a row can tell that it has gone.
+        position: int
+
+        is_usable: bool => handle != 0w /\ !database.is_closed
+
+        // Moves to the next row, and returns SQLite's result code.
+        step() -> int is
+            position = position + 1
+
+            return _SQLITE.step(handle)
+        si
+
+        // Goes back to before the first row, as SQLite needs before the
+        // statement runs again and before a value is bound.
+        stop() is
+            position = position + 1
+
+            if handle != 0w then
+                _SQLITE.reset(handle)
+            fi
+        si
+
+        finalize() is
+            if handle != 0w then
+                position = position + 1
+                _SQLITE.finalize(handle)
+                handle = 0w
+            fi
+        si
+
+        handle_at(expected: int) -> word is
+            if position != expected then
+                throw Ghul.InvalidOperationException("this row has gone: the statement has moved on")
+            fi
+
+            return handle
+        si
+    si
+si

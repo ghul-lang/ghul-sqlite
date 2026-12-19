@@ -1,0 +1,11 @@
+{
+    "name": "stock",
+    "kind": "program",
+    "targets": ["llvm", "wasm"],
+    "sources": ["*.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=63.11.0" },
+        "ghul-sqlite": { "path": "../.." }
+    },
+    "llvm": { "link-mode": "dynamic" }
+}

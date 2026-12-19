@@ -1,0 +1,42 @@
+use default
+use Sqlite
+use Ghul.Result
+
+// Keeps a shop's stock in a database: adds some items, sells one, and lists
+// what is left.
+
+let use db = open(":memory:")!
+
+db.execute(
+    "create table items ("
+    "    id integer primary key,"
+    "    name text unique not null,"
+    "    price real not null,"
+    "    count integer not null check (count >= 0))"
+)!
+
+let use add = db.prepare("insert into items (name, price, count) values (?, ?, ?)")!
+
+for (name, price, count) in [("lamp", 24.5, 3), ("kettle", 31.0, 1), ("vase", 12.25, 0)] do
+    add.bind(1, name).bind(2, price).bind(3, count).run()!
+od
+
+let use sell = db.prepare("update items set count = count - 1 where name = ?")!
+
+for name in ["kettle", "vase", "clock"] do
+    let sold = sell.bind(1, name).run()
+
+    if let failed: Result.ERROR[unit, Error] = sold then
+        write_line("{name}: can't sell one ({failed.error.message})")
+    elif db.changes == 0 then
+        write_line("{name}: not an item in this shop")
+    else
+        write_line("{name}: sold")
+    fi
+od
+
+let use left = db.prepare("select name, price, count from items where count > 0 order by name")!
+
+for row in left.rows do
+    write_line("{row.text(0)}: {row.integer(2)} at {row.real(1):F2}")
+od

@@ -1,0 +1,23 @@
+{
+    "name": "ghul-sqlite",
+    "kind": "library",
+    "targets": ["llvm", "wasm"],
+    "sources": ["src/**/*.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=63.11.0" }
+    },
+    "wasm": { "externs": "host/sqlite.mjs" },
+    "llvm": {
+        "native": {
+            "sqlite": {
+                "soname": "libsqlite3.so.0",
+                "libraries": ["sqlite3"],
+                "install": {
+                    "debian": "libsqlite3-0",
+                    "fedora": "sqlite-libs",
+                    "alpine": "sqlite-libs"
+                }
+            }
+        }
+    }
+}

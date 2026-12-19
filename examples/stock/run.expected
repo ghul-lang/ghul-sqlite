@@ -1,0 +1,4 @@
+kettle: sold
+vase: can't sell one (CHECK constraint failed: count >= 0)
+clock: not an item in this shop
+lamp: 3 at 24.50

@@ -1,0 +1,110 @@
+# Tests the library on the targets it lists, and on a push to main tags a
+# release, which is what a project's dependency on the library resolves to.
+
+name: CICD
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version number'
+        required: true
+
+  pull_request:
+  push:
+    branches: [main]
+
+# Serialize pushes to main so two concurrent merges don't compute the same
+# version number; for pull requests, cancel any superseded run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Create a version number
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: '0'
+
+    # The patch bump of the latest vX.Y.Z tag, unless VERSION declares a
+    # higher minor or major floor.
+    - name: Determine the version
+      id: version
+      uses: ghul-lang/create-version@v1.0.0
+      with:
+        version: ${{ github.event.inputs.version }}
+        prerelease: ${{ github.event_name == 'pull_request' && format('beta.{0}', github.run_number) || '' }}
+
+  tests:
+    name: ${{ matrix.target }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [llvm, wasm]
+
+    steps:
+    - uses: actions/checkout@v7
+
+    # A wasm program runs under Node.js, which needs WebAssembly GC: on by
+    # default from Node.js 22.
+    - name: Set up Node.js
+      if: ${{ matrix.target == 'wasm' }}
+      uses: actions/setup-node@v7
+      with:
+        node-version: '24'
+
+    - name: Install ghul
+      run: |
+        curl -fsSL --retry 5 https://raw.githubusercontent.com/ghul-lang/ghul-cli/main/install.sh | sh
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+    - name: Install SQLite
+      if: ${{ matrix.target == 'llvm' }}
+      run: sudo apt-get update && sudo apt-get install -y libsqlite3-0
+
+    - name: Run the tests
+      working-directory: tests
+      run: ghul test --target ${{ matrix.target }}
+
+    - name: Run the example
+      run: examples/stock/check.sh ${{ matrix.target }}
+
+  create-release:
+    name: Create release
+    needs: [version, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: ${{ github.event_name == 'push' }}
+
+    permissions:
+      contents: write
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: '0'
+
+    - name: Create changelog
+      run: git log -1 --format="%s%n%n%b%n%n" >changelog.txt
+
+    - name: Create a release
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        gh release create "${{ needs.version.outputs.tag }}" \
+          --target "${{ github.sha }}" \
+          --title "${{ needs.version.outputs.tag }}" \
+          --notes-file changelog.txt

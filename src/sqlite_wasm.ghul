@@ -1,0 +1,90 @@
+@@IF.wasm()
+
+namespace Sqlite is
+    // SQLite as host/sqlite.mjs supplies it, from Node.js. Only numbers and
+    // strings cross between a wasm program and its host, so a blob crosses
+    // as hexadecimal, and a new handle is fetched by a call of its own.
+    class _SQLITE is
+        @extern("", "sqlite_open")
+        _open(path: string) -> int static
+        @extern("", "sqlite_opened")
+        _opened() -> word static
+        @extern("", "sqlite_prepare")
+        _prepare(db: word, sql: string) -> int static
+        @extern("", "sqlite_prepared")
+        _prepared() -> word static
+        @extern("", "sqlite_bind_blob")
+        _bind_blob(statement: word, index: int, hex: string) -> int static
+        @extern("", "sqlite_column_blob")
+        _column_blob(statement: word, index: int) -> string? static
+
+        open(path: string) -> (code: int, db: word) static is
+            let code = _open(path)
+
+            return (code, _opened())
+        si
+
+        @extern("", "sqlite_close")
+        close(db: word) -> int static
+
+        @extern("", "sqlite_error_message")
+        error_message(db: word) -> string? static
+
+        @extern("", "sqlite_changes")
+        changes(db: word) -> int static
+
+        @extern("", "sqlite_execute")
+        execute(db: word, sql: string) -> int static
+
+        prepare(db: word, sql: string) -> (code: int, statement: word) static is
+            let code = _prepare(db, sql)
+
+            return (code, _prepared())
+        si
+
+        @extern("", "sqlite_bind_integer")
+        bind_integer(statement: word, index: int, value: long) -> int static
+
+        @extern("", "sqlite_bind_real")
+        bind_real(statement: word, index: int, value: double) -> int static
+
+        @extern("", "sqlite_bind_text")
+        bind_text(statement: word, index: int, value: string) -> int static
+
+        bind_blob(statement: word, index: int, value: ARRAY[ubyte]) -> int static =>
+            _bind_blob(statement, index, Text.to_hex_lower(value))
+
+        @extern("", "sqlite_bind_null")
+        bind_null(statement: word, index: int) -> int static
+
+        @extern("", "sqlite_step")
+        step(statement: word) -> int static
+
+        @extern("", "sqlite_reset")
+        reset(statement: word) -> int static
+
+        @extern("", "sqlite_finalize")
+        finalize(statement: word) -> int static
+
+        @extern("", "sqlite_column_count")
+        column_count(statement: word) -> int static
+
+        @extern("", "sqlite_column_kind")
+        column_kind(statement: word, index: int) -> int static
+
+        @extern("", "sqlite_column_name")
+        column_name(statement: word, index: int) -> string? static
+
+        @extern("", "sqlite_column_integer")
+        column_integer(statement: word, index: int) -> long static
+
+        @extern("", "sqlite_column_real")
+        column_real(statement: word, index: int) -> double static
+
+        @extern("", "sqlite_column_text")
+        column_text(statement: word, index: int) -> string? static
+
+        column_blob(statement: word, index: int) -> ARRAY[ubyte]? static =>
+            if let hex = _column_blob(statement, index) then Text.from_hex(hex) else null fi
+    si
+si

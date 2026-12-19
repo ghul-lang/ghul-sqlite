@@ -1,0 +1,245 @@
+use default
+use Ghul.Result
+use Sqlite
+
+// A database in memory with one empty table, `t`.
+database() -> Connection is
+    let db = open(":memory:")!
+
+    db.execute("create table t (id integer primary key, n integer, x real, s text, b blob)")!
+
+    return db
+si
+
+failure[T](result: Result[T, Error]) -> Error is
+    if let failed: Result.ERROR[T, Error] = result then
+        return failed.error
+    fi
+
+    throw Ghul.Exception("expected an error")
+si
+
+@test()
+every_kind_of_value_comes_back_as_it_went_in() is
+    let use db = database()
+    let use insert = db.prepare("insert into t (n, x, s, b) values (?, ?, ?, ?)")!
+
+    insert.bind(1, 9_000_000_000L).bind(2, 2.5).bind(3, "héllo €").bind(4, [0ub, 1ub, 254ub]).run()!
+
+    let use select = db.prepare("select n, x, s, b from t")!
+
+    for row in select.rows do
+        assert row.count == 4
+        assert row.integer(0) == 9_000_000_000L
+        assert row.real(1) == 2.5
+        assert row.text(2)! =~ "héllo €"
+        assert row.blob(3)! =~ [0ub, 1ub, 254ub]
+        assert row.kind(0) == Kind.INTEGER /\ row.kind(1) == Kind.REAL
+        assert row.kind(2) == Kind.TEXT /\ row.kind(3) == Kind.BLOB
+        assert row.name(2) =~ "s"
+    od
+
+    assert (select.rows |> count()) == 1
+si
+
+@test()
+null_is_not_empty() is
+    let use db = database()
+    let use insert = db.prepare("insert into t (s, b) values (?, ?)")!
+
+    let no_text: string? = null
+    let no_bytes: ubyte[] = []
+
+    insert.bind(1, no_text).bind_null(2).run()!
+    insert.bind(1, "").bind(2, no_bytes).run()!
+
+    let use select = db.prepare("select s, b from t order by id")!
+    let found = select.rows |> map(row => (row.text(0), size_of(row.blob(1)), row.is_null(0), row.is_null(1))) |> LIST()
+
+    assert found.count == 2
+    assert !found[0].`0? /\ found[0].`1 == -1 /\ found[0].`2 /\ found[0].`3
+    assert found[1].`0! =~ "" /\ found[1].`1 == 0 /\ !found[1].`2 /\ !found[1].`3
+si
+
+size_of(bytes: ubyte[]?) -> int => if let present = bytes then present.count else -1 fi
+
+@test()
+text_keeps_a_nul() is
+    let use db = database()
+    let use select = db.prepare("select ?")!
+    let text = "a{char(0)}b"
+
+    for row in select.bind(1, text).rows do
+        assert row.text(0)! =~ text
+    od
+si
+
+@test()
+a_bound_value_is_not_read_as_sql() is
+    let use db = database()
+    let use insert = db.prepare("insert into t (s) values (?)")!
+    let text = "'); drop table t; --"
+
+    insert.bind(1, text).run()!
+
+    let use select = db.prepare("select s from t where s = ?")!
+
+    assert (select.bind(1, text).rows |> map(row => row.text(0)!) |> LIST()) =~ [text]
+si
+
+@test()
+a_statement_runs_again_with_new_values() is
+    let use db = database()
+    let use insert = db.prepare("insert into t (n) values (?)")!
+
+    for n in 1::3 do
+        insert.bind(1, n).run()!
+    od
+
+    let use select = db.prepare("select n from t where n > ? order by n")!
+
+    assert (select.bind(1, 1).rows |> map(row => int(row.integer(0))) |> join(" ")) =~ "2 3"
+    assert (select.bind(1, 2).rows |> map(row => int(row.integer(0))) |> join(" ")) =~ "3"
+
+    for row in select.bind(1, 0).rows do
+        break
+    od
+
+    assert (select.rows |> count()) == 3
+    assert (select.bind(1, 2).rows |> count()) == 1
+si
+
+@test()
+true_and_false_are_one_and_zero() is
+    let use db = database()
+    let use select = db.prepare("select ?, ?")!
+
+    for row in select.bind(1, true).bind(2, false).rows do
+        assert row.boolean(0) /\ row.integer(0) == 1L
+        assert !row.boolean(1) /\ row.integer(1) == 0L
+    od
+si
+
+@test()
+a_value_converts_to_what_is_asked_for() is
+    let use db = database()
+    let use select = db.prepare("select 5200.5, 2.0, '42 boxes', 'none', 7, null, 2.9")!
+
+    for row in select.rows do
+        assert row.text(0)! =~ "5200.5"
+        assert row.text(1)! =~ "2.0"
+        assert row.integer(2) == 42L /\ row.real(2) == 42.0
+        assert row.integer(3) == 0L
+        assert row.text(4)! =~ "7" /\ row.real(4) == 7.0
+        assert row.integer(5) == 0L /\ !row.text(5)? /\ !row.blob(5)?
+        assert row.integer(6) == 2L
+    od
+si
+
+@test()
+changes_counts_rows() is
+    let use db = database()
+
+    db.execute("insert into t (n) values (1), (2), (3)")!
+    assert db.changes == 3
+
+    let use update = db.prepare("update t set n = ? where n > 1")!
+
+    update.bind(1, 9).run()!
+    assert db.changes == 2
+si
+
+@test()
+a_broken_rule_is_a_constraint() is
+    let use db = database()
+
+    db.execute("create table u (name text unique not null); insert into u values ('a')")!
+
+    let repeated = failure(db.execute("insert into u values ('a')"))
+    let use insert = db.prepare("insert into u values (?)")!
+    let missing = failure(insert.bind_null(1).run())
+
+    assert isa Error.CONSTRAINT(repeated) /\ isa Error.CONSTRAINT(missing)
+    assert repeated.message =~ "UNIQUE constraint failed: u.name" else repeated.message
+    assert missing.message =~ "NOT NULL constraint failed: u.name" else missing.message
+
+    insert.bind(1, "b").run()!
+si
+
+@test()
+a_mistake_in_the_sql_is_an_error() is
+    let use db = database()
+
+    assert failure(db.execute("select * from missing")).message =~ "no such table: missing"
+    assert failure(db.prepare("selec 1")).message.contains("syntax error")
+    assert failure(db.prepare(" -- nothing")).message =~ "there is no statement to prepare"
+si
+
+@test()
+a_value_with_no_place_is_an_error() is
+    let use db = database()
+    let use insert = db.prepare("insert into t (n) values (?)")!
+
+    assert isa Error.OTHER(failure(insert.bind(1, 1).bind(2, 2).run()))
+    assert isa Error.OTHER(failure(insert.bind(0, 1).run()))
+
+    insert.bind(1, 5).run()!
+    assert db.changes == 1
+si
+
+@test()
+a_file_that_cannot_be_opened_is_an_error() is
+    assert isa Error.CANNOT_OPEN(failure(open("/no/such/directory/data.db")))
+si
+
+@test()
+a_file_keeps_its_rows() is
+    let path = IO.Path.combine(IO.Path.get_temp_path(), "ghul-sqlite-{Ghul.Random().next_int64()}.db")
+
+    try
+        let first = open(path)!
+        first.execute("create table t (n integer); insert into t values (7)")!
+        first.dispose()
+
+        let use second = open(path)!
+        let use select = second.prepare("select n from t")!
+
+        assert (select.rows |> map(row => row.integer(0)) |> sum()) == 7L
+    finally
+        IO.File.delete(path)
+    yrt
+si
+
+@test()
+a_row_cannot_be_read_once_it_has_gone() is
+    let use db = database()
+    let use select = db.prepare("values (1), (2)")!
+    let kept = select.rows |> LIST()
+
+    let thrown mut = false
+
+    try
+        kept[0].integer(0)
+    catch e: Ghul.InvalidOperationException
+        thrown = true
+    yrt
+
+    assert thrown
+si
+
+@test()
+a_closed_database_is_an_error() is
+    let db = database()
+    let select = db.prepare("select 1")!
+
+    db.dispose()
+    db.dispose()
+
+    assert failure(db.execute("select 1")).message =~ "the database is closed"
+    assert failure(db.prepare("select 1")).message =~ "the database is closed"
+    assert failure(select.bind(1, 1).run()).message =~ "the statement or its database is closed"
+    assert db.changes == 0
+
+    select.dispose()
+    select.dispose()
+si
