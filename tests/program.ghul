@@ -1,0 +1,5 @@
+use default
+
+entry() is
+    write_line("run these with `ghul test`")
+si

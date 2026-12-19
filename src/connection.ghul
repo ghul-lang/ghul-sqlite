@@ -1,0 +1,72 @@
+namespace Sqlite is
+    use Ghul.Result
+
+    /// Opens a database file, or creates it if it doesn't exist.
+    ///
+    /// - path: the file, or `:memory:` for a database that is held in memory
+    ///   and lost when the connection closes
+    open(path: string) -> Result[Connection, Error] is
+        let (code, handle) = _SQLITE.open(path)
+
+        if code == _CODE.OK then
+            return Result.OK(Connection(_DATABASE(handle)))
+        fi
+
+        let message = _SQLITE.error_message(handle) ?? "out of memory"
+
+        _SQLITE.close(handle)
+
+        return Result.ERROR(_error(code, message))
+    si
+
+    /// An open database, from `open`. Use it from one thread at a time, and
+    /// dispose of it to close it.
+    class Connection: Ghul.Disposable is
+        _database: _DATABASE
+
+        // `open` makes these.
+        init(database: _DATABASE) is
+            _database = database
+        si
+
+        /// Runs SQL that doesn't return rows. Never put a value in the SQL
+        /// text: use `prepare` and `bind`.
+        ///
+        /// - sql: one statement, or several separated by semicolons. If one
+        ///   fails, the ones before it have already run
+        execute(sql: string) -> Result[unit, Error] =>
+            if _database.is_closed then
+                Result.ERROR(_closed)
+            else
+                _database.outcome(_SQLITE.execute(_database.handle, sql))
+            fi
+
+        /// Compiles a statement, so that you can bind values to it and run
+        /// it.
+        ///
+        /// - sql: one statement, with a `?` where each value goes
+        prepare(sql: string) -> Result[Statement, Error] is
+            if _database.is_closed then
+                return Result.ERROR(_closed)
+            fi
+
+            let (code, handle) = _SQLITE.prepare(_database.handle, sql)
+
+            _database.outcome(code)!
+
+            if handle == 0w then
+                return Result.ERROR(Error.OTHER(_CODE.MISUSE, "there is no statement to prepare"))
+            fi
+
+            return Result.OK(Statement(_CURSOR(_database, handle)))
+        si
+
+        /// How many rows the last `insert`, `update` or `delete` changed.
+        changes: int => if _database.is_closed then 0 else _SQLITE.changes(_database.handle) fi
+
+        /// Closes the database. Its statements can't be used afterwards.
+        dispose() is _database.close() si
+
+        _closed: Error => Error.OTHER(_CODE.MISUSE, "the database is closed")
+    si
+si

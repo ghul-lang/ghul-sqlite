@@ -1,0 +1,84 @@
+namespace Sqlite is
+    /// How SQLite stores a value.
+    enum Kind is
+        INTEGER = 1,
+        REAL = 2,
+        TEXT = 3,
+        BLOB = 4,
+        NULL = 5
+    si
+
+    /// One of the rows that a statement returns. Columns count from 0.
+    ///
+    /// A row is good only until the next one is read. After that, reading it
+    /// throws a `Ghul.InvalidOperationException`.
+    class Row is
+        _cursor: _CURSOR
+        _position: int
+
+        // `Statement.rows` makes these.
+        init(cursor: _CURSOR) is
+            _cursor = cursor
+            _position = cursor.position
+        si
+
+        /// How many columns the row has.
+        count: int => _SQLITE.column_count(_handle)
+
+        /// The name of a column.
+        ///
+        /// - index: which column
+        name(index: int) -> string pure => _SQLITE.column_name(_column(index), index) ?? ""
+
+        /// How a column's value is stored.
+        ///
+        /// - index: which column
+        kind(index: int) -> Kind pure => cast Kind(_SQLITE.column_kind(_column(index), index))
+
+        /// Whether a column's value is an SQL `null`.
+        ///
+        /// - index: which column
+        is_null(index: int) -> bool pure => kind(index) == Kind.NULL
+
+        /// A column's value as a whole number. A value of another kind is
+        /// converted, and a `null` gives 0.
+        ///
+        /// - index: which column
+        integer(index: int) -> long pure => _SQLITE.column_integer(_column(index), index)
+
+        /// A column's value as a floating-point number. A value of another
+        /// kind is converted, and a `null` gives 0.
+        ///
+        /// - index: which column
+        real(index: int) -> double pure => _SQLITE.column_real(_column(index), index)
+
+        /// Whether a column's value is true, which is any number but 0.
+        ///
+        /// - index: which column
+        boolean(index: int) -> bool pure => integer(index) != 0L
+
+        /// A column's value as text, or null if it's an SQL `null`. A number
+        /// is converted.
+        ///
+        /// - index: which column
+        text(index: int) -> string? pure => _SQLITE.column_text(_column(index), index)
+
+        /// A column's value as bytes, or null if it's an SQL `null`. Text
+        /// gives its UTF-8 bytes.
+        ///
+        /// - index: which column
+        blob(index: int) -> ubyte[]? pure => _SQLITE.column_blob(_column(index), index)
+
+        _handle: word => _cursor.handle_at(_position)
+
+        _column(index: int) -> word is
+            let handle = _handle
+
+            if index < 0 \/ index >= _SQLITE.column_count(handle) then
+                throw Ghul.ArgumentOutOfRangeException("index", "there is no column {index}")
+            fi
+
+            return handle
+        si
+    si
+si

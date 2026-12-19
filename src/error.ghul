@@ -1,0 +1,43 @@
+namespace Sqlite is
+    /// Why an operation on a database failed. Each variant's `message` is
+    /// what SQLite says about it.
+    union Error: Ghul.Error is
+        /// The database file can't be opened, or isn't a database.
+        CANNOT_OPEN(message: string)
+
+        /// A value breaks one of a table's rules, such as `unique`,
+        /// `not null`, `check` or a foreign key.
+        CONSTRAINT(message: string)
+
+        /// Another connection is using the database.
+        BUSY(message: string)
+
+        /// Any other failure, such as a mistake in the SQL. `code` is
+        /// SQLite's number for it.
+        OTHER(code: int, message: string)
+    si
+
+    // SQLite's result codes.
+    class _CODE is
+        OK: int static => 0
+        BUSY: int static => 5
+        LOCKED: int static => 6
+        CANNOT_OPEN: int static => 14
+        CONSTRAINT: int static => 19
+        MISUSE: int static => 21
+        NOT_A_DATABASE: int static => 26
+        ROW: int static => 100
+        DONE: int static => 101
+    si
+
+    _error(code: int, message: string) -> Error =>
+        if code == _CODE.CANNOT_OPEN \/ code == _CODE.NOT_A_DATABASE then
+            Error.CANNOT_OPEN(message)
+        elif code == _CODE.CONSTRAINT then
+            Error.CONSTRAINT(message)
+        elif code == _CODE.BUSY \/ code == _CODE.LOCKED then
+            Error.BUSY(message)
+        else
+            Error.OTHER(code, message)
+        fi
+si

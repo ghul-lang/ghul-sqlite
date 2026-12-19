@@ -1,0 +1,126 @@
+@@IF.not.wasm()
+
+namespace Sqlite is
+    use Text.Encoding
+
+    // The C functions of the system's libsqlite3.
+    class _SQLITE is
+        @extern("libsqlite3.so.0", "sqlite3_open")
+        _open(path: string, db: word ref) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_prepare_v2")
+        _prepare(db: word, sql: string, length: int, statement: word ref, rest: word) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_exec")
+        _exec(db: word, sql: string, callback: word, argument: word, message: word) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_bind_text")
+        _bind_text(statement: word, index: int, value: ARRAY[ubyte], length: int, release: word) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_bind_blob")
+        _bind_blob(statement: word, index: int, value: ARRAY[ubyte], length: int, release: word) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_bind_zeroblob")
+        _bind_zeroblob(statement: word, index: int, length: int) -> int static
+        @extern("libsqlite3.so.0", "sqlite3_column_text")
+        _column_text(statement: word, index: int) -> word static
+        @extern("libsqlite3.so.0", "sqlite3_column_blob")
+        _column_blob(statement: word, index: int) -> word static
+        @extern("libsqlite3.so.0", "sqlite3_column_bytes")
+        _column_bytes(statement: word, index: int) -> int static
+
+        // SQLITE_TRANSIENT: SQLite copies a value while it's bound, since
+        // the array that holds it is good for the call only.
+        COPY: word static => -1w
+
+        open(path: string) -> (code: int, db: word) static is
+            let db mut = 0w
+            let code = _open(path, db ref)
+
+            return (code, db)
+        si
+
+        @extern("libsqlite3.so.0", "sqlite3_close_v2")
+        close(db: word) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_errmsg", result = "copy")
+        error_message(db: word) -> string? static
+
+        @extern("libsqlite3.so.0", "sqlite3_changes")
+        changes(db: word) -> int static
+
+        execute(db: word, sql: string) -> int static => _exec(db, sql, 0w, 0w, 0w)
+
+        prepare(db: word, sql: string) -> (code: int, statement: word) static is
+            let statement mut = 0w
+            let code = _prepare(db, sql, -1, statement ref, 0w)
+
+            return (code, statement)
+        si
+
+        @extern("libsqlite3.so.0", "sqlite3_bind_int64")
+        bind_integer(statement: word, index: int, value: long) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_bind_double")
+        bind_real(statement: word, index: int, value: double) -> int static
+
+        bind_text(statement: word, index: int, value: string) -> int static is
+            let bytes = Encoding.utf8.get_bytes(value) |> ARRAY()
+
+            return _bind_text(statement, index, bytes, bytes.count, COPY)
+        si
+
+        // A blob with no bytes is bound as zeroes, none of them, because
+        // SQLite takes a null address to mean an SQL null.
+        bind_blob(statement: word, index: int, value: ARRAY[ubyte]) -> int static =>
+            if value.count == 0 then
+                _bind_zeroblob(statement, index, 0)
+            else
+                _bind_blob(statement, index, value, value.count, COPY)
+            fi
+
+        @extern("libsqlite3.so.0", "sqlite3_bind_null")
+        bind_null(statement: word, index: int) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_step")
+        step(statement: word) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_reset")
+        reset(statement: word) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_finalize")
+        finalize(statement: word) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_column_count")
+        column_count(statement: word) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_column_type")
+        column_kind(statement: word, index: int) -> int static
+
+        @extern("libsqlite3.so.0", "sqlite3_column_name", result = "copy")
+        column_name(statement: word, index: int) -> string? static
+
+        @extern("libsqlite3.so.0", "sqlite3_column_int64")
+        column_integer(statement: word, index: int) -> long static
+
+        @extern("libsqlite3.so.0", "sqlite3_column_double")
+        column_real(statement: word, index: int) -> double static
+
+        // The value is converted before its length is asked for, as the
+        // length is that of the form it was last read in.
+        column_text(statement: word, index: int) -> string? static is
+            let address = _column_text(statement, index)
+
+            if address == 0w then
+                return null
+            fi
+
+            return Ghul.Interop.read_utf8(address, _column_bytes(statement, index))
+        si
+
+        column_blob(statement: word, index: int) -> ARRAY[ubyte]? static is
+            if cast Kind(column_kind(statement, index)) == Kind.NULL then
+                return null
+            fi
+
+            let address = _column_blob(statement, index)
+
+            return Ghul.Interop.copy_bytes(address, _column_bytes(statement, index))
+        si
+    si
+si

@@ -1,0 +1,20 @@
+{
+    "name": "ghul-sqlite-tests",
+    "kind": "program",
+    "targets": ["llvm", "wasm"],
+    "sources": ["program.ghul"],
+    "dependencies": {
+        "ghul-runtime": { "version": ">=63.11.0" },
+        "ghul-sqlite": { "path": ".." }
+    },
+    "llvm": { "link-mode": "dynamic" },
+    "test": {
+        "sources": ["*_tests.ghul"],
+        "dependencies": {
+            "ghul-testing": {
+                "git": "https://github.com/ghul-lang/ghul-testing",
+                "version": ">=0.7.0"
+            }
+        }
+    }
+}

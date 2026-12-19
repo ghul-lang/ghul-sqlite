@@ -1,0 +1,159 @@
+namespace Sqlite is
+    use Collections.Iterable
+    use Ghul.Result
+
+    /// A compiled statement, from `Connection.prepare`. Bind a value to each
+    /// `?` in its SQL, then `run` it or read its `rows`. You can do that as
+    /// often as you need to: a value stays bound until you bind another.
+    class Statement: Ghul.Disposable is
+        _cursor: _CURSOR
+
+        // The first `bind` that failed since the statement last ran.
+        _failure: Error?
+
+        // `Connection.prepare` makes these.
+        init(cursor: _CURSOR) is
+            _cursor = cursor
+        si
+
+        /// Binds a value, and returns this statement so that you can bind
+        /// the next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there
+        bind(index: int, value: int) -> Statement => bind(index, long(value))
+
+        /// Binds a value, and returns this statement so that you can bind
+        /// the next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there
+        bind(index: int, value: long) -> Statement =>
+            _bound(_unbound() ?? _SQLITE.bind_integer(_cursor.handle, index, value))
+
+        /// Binds a value, and returns this statement so that you can bind
+        /// the next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there
+        bind(index: int, value: double) -> Statement =>
+            _bound(_unbound() ?? _SQLITE.bind_real(_cursor.handle, index, value))
+
+        /// Binds true as 1 or false as 0, which is how SQLite stores them,
+        /// and returns this statement so that you can bind the next. If it
+        /// fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there
+        bind(index: int, value: bool) -> Statement => bind(index, if value then 1L else 0L fi)
+
+        /// Binds text, and returns this statement so that you can bind the
+        /// next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there, or null for an SQL `null`
+        bind(index: int, value: string?) -> Statement =>
+            if let text = value then
+                _bound(_unbound() ?? _SQLITE.bind_text(_cursor.handle, index, text))
+            else
+                bind_null(index)
+            fi
+
+        /// Binds bytes as a blob, and returns this statement so that you can
+        /// bind the next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        /// - value: what to put there
+        bind(index: int, value: ubyte[]) -> Statement =>
+            _bound(_unbound() ?? _SQLITE.bind_blob(_cursor.handle, index, value |> ARRAY()))
+
+        /// Binds an SQL `null`, and returns this statement so that you can
+        /// bind the next. If it fails, `run` or `rows` reports the error.
+        ///
+        /// - index: which `?`, counting from 1
+        bind_null(index: int) -> Statement =>
+            _bound(_unbound() ?? _SQLITE.bind_null(_cursor.handle, index))
+
+        /// Runs a statement that doesn't return rows, such as an `insert`.
+        run() -> Result[unit, Error] is
+            _restart()!
+
+            let outcome = _cursor.database.outcome(_cursor.step())
+
+            _cursor.stop()
+
+            return outcome
+        si
+
+        /// The rows the statement returns. Each time you read them, the
+        /// statement runs again from the start.
+        ///
+        /// A row is good only until you read the next one, so take the
+        /// values you need from each as you reach it. If the statement fails
+        /// while you read, a `Ghul.ErrorException` is thrown.
+        rows: Iterable[Row] is
+            _restart()!
+
+            try
+                do
+                    let code = _cursor.step()
+
+                    if code == _CODE.DONE then
+                        break
+                    fi
+
+                    _cursor.database.outcome(code)!
+
+                    yield Row(_cursor)
+                od
+            finally
+                _cursor.stop()
+            yrt
+        si
+
+        /// Releases the statement. It can't be used afterwards.
+        dispose() is _cursor.finalize() si
+
+        // Gets ready to bind, and returns a code only if that isn't possible.
+        _unbound() -> int? is
+            if !_cursor.is_usable then
+                return _CODE.MISUSE
+            fi
+
+            _cursor.stop()
+
+            return null
+        si
+
+        _bound(code: int) -> Statement is
+            if code != _CODE.OK /\ !_failure? then
+                _failure =
+                    if _cursor.is_usable then
+                        Error.OTHER(code, _cursor.database.message(code))
+                    else
+                        _unusable
+                    fi
+            fi
+
+            return self
+        si
+
+        // Gets ready to run from the start.
+        _restart() -> Result[unit, Error] is
+            if !_cursor.is_usable then
+                return Result.ERROR(_unusable)
+            fi
+
+            _cursor.stop()
+
+            if let failure = _failure then
+                _failure = null
+                return Result.ERROR(failure)
+            fi
+
+            return Result.OK(unit())
+        si
+
+        _unusable: Error => Error.OTHER(_CODE.MISUSE, "the statement or its database is closed")
+    si
+si
