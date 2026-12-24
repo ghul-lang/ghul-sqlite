@@ -1,0 +1,11 @@
+{
+  "name": "ghul-sqlite",
+  "image": "buildpack-deps:trixie-scm",
+  "postCreateCommand": "apt-get update && apt-get install -y --no-install-recommends libatomic1",
+  "customizations": {
+    "vscode": {
+      "extensions": ["degory.ghul"],
+      "settings": { "ghul.installTool": "always" }
+    }
+  }
+}
