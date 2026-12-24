@@ -1,0 +1,10 @@
+{
+  "name": "ghul-sqlite",
+  "image": "buildpack-deps:trixie-scm",
+  "customizations": {
+    "vscode": {
+      "extensions": ["degory.ghul"],
+      "settings": { "ghul.installTool": "always" }
+    }
+  }
+}
